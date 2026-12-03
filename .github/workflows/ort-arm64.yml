@@ -58,7 +58,7 @@ jobs:
           & $dumpbin /exports $dll | Select-String "OrtGetApiBase" | ForEach-Object { "export: $_" }
           foreach ($w in "HttpClient","OneCollector","events.data.microsoft","LogManagerProvider","cpp_client_telemetry") {
             $n = (Select-String -Path $dll -Pattern $w -SimpleMatch -Encoding default | Measure-Object).Count
-            "$w: $n"
+            "{0}: {1}" -f $w, $n
             if ($n -ne 0) { throw "telemetry marker $w present" }
           }
           $c = (Select-String -Path $dll -Pattern "fab30a4" -SimpleMatch -Encoding default | Measure-Object).Count
