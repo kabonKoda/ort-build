@@ -1,0 +1,69 @@
+# ONNX Runtime 1.32.0 for windows-arm64 — the app's own build (windows/voicemodel/README.md): no telemetry, static CRT,
+# only the operators its voice model's graphs use. Runs on an x64 runner; build.py --arm64 cross-builds with MSVC.
+name: ort-arm64
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Source at the pinned commit (Intel fork holds official history)
+        shell: pwsh
+        run: |
+          $src = "C:\ort-src"
+          git init -q $src
+          git -C $src config core.autocrlf false
+          git -C $src remote add origin https://github.com/intel/onnxruntime.git
+          git -C $src fetch -q --depth 1 origin fab30a46491a40f5e4c968b80e8a59acbbb91b53
+          git -C $src checkout -q FETCH_HEAD
+          git -C $src submodule update -q --init --recursive --depth 1
+          $head = git -C $src rev-parse HEAD
+          "HEAD=$head"
+          if ($head -ne "fab30a46491a40f5e4c968b80e8a59acbbb91b53") { throw "wrong commit: $head" }
+
+      - name: Python for the build scripts
+        shell: pwsh
+        run: |
+          py -3.11 -m venv C:\ort-venv
+          C:\ort-venv\Scripts\pip install -q flatbuffers
+
+      - name: Build (arm64, no telemetry, static CRT, our ops)
+        shell: pwsh
+        run: |
+          cd C:\ort-src
+          C:\ort-venv\Scripts\python tools\ci_build\build.py --build_dir build\Windows-arm64 --config Release `
+            --arm64 --build_shared_lib --parallel --skip_tests --no_telemetry `
+            --include_ops_by_config ${env:GITHUB_WORKSPACE}\ops.config --disable_ml_ops `
+            --cmake_generator "Visual Studio 17 2022" --skip_submodule_sync --compile_no_warning_as_error `
+            --enable_msvc_static_runtime `
+            --cmake_extra_defines onnxruntime_BUILD_UNIT_TESTS=OFF CMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      - name: Prove the DLL before it ships
+        shell: pwsh
+        run: |
+          $dll = "C:\ort-src\build\Windows-arm64\Release\Release\onnxruntime.dll"
+          if (!(Test-Path $dll)) { throw "no DLL" }
+          $dumpbin = (Get-ChildItem "C:\Program Files\Microsoft Visual Studio\2022\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1).FullName
+          & $dumpbin /headers $dll | Select-String "machine"
+          & $dumpbin /dependents $dll
+          & $dumpbin /exports $dll | Select-String "OrtGetApiBase" | ForEach-Object { "export: $_" }
+          foreach ($w in "HttpClient","OneCollector","events.data.microsoft","LogManagerProvider","cpp_client_telemetry") {
+            $n = (Select-String -Path $dll -Pattern $w -SimpleMatch -Encoding default | Measure-Object).Count
+            "$w: $n"
+            if ($n -ne 0) { throw "telemetry marker $w present" }
+          }
+          $c = (Select-String -Path $dll -Pattern "fab30a4" -SimpleMatch -Encoding default | Measure-Object).Count
+          "commit marker: $c"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onnxruntime-arm64
+          path: |
+            C:\ort-src\build\Windows-arm64\Release\Release\onnxruntime.dll
+            C:\ort-src\LICENSE
+            C:\ort-src\ThirdPartyNotices.txt
