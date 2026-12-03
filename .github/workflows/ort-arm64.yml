@@ -35,6 +35,10 @@ jobs:
       - name: Build (arm64, no telemetry, static CRT, our ops)
         shell: pwsh
         run: |
+          # Strawberry Perl's patch.exe sits first on the runner's PATH and a later dependency (pytorch_cpuinfo) asserts
+          # inside it ("Expression: hunk"); Git's own patch applies the same hunks cleanly.
+          $env:PATH = "C:\Program Files\Git\usr\bin;" + $env:PATH
+          Get-Command patch | ForEach-Object { "patch: " + $_.Source }
           cd C:\ort-src
           C:\ort-venv\Scripts\python tools\ci_build\build.py --build_dir build\Windows-arm64 --config Release `
             --arm64 --build_shared_lib --parallel --skip_tests --no_telemetry `
